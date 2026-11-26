@@ -29,6 +29,7 @@ const UINT      kTrayMsg  = WM_APP + 101;
 const UINT      kSyncMsg  = WM_APP + 102;   // 设置窗口改了总开关 -> 刷新托盘图标
 const UINT      kWakeMsg  = WM_APP + 103;   // 有实例加入/离开 -> 立刻重算图标显隐
 const UINT_PTR  kTimerId  = 1;              // 轮询注册表 (图标显隐 + 参数热加载)
+const UINT_PTR  kDlgTimer = 2;              // 设置窗口: 刷新「滤镜输入声道」
 const UINT      kTrayId   = 1;
 const wchar_t*  kWndClass = L"BassMaxTrayWnd";
 
@@ -127,6 +128,8 @@ INT_PTR CALLBACK SettingsDlgProc(HWND hwnd, UINT msg, WPARAM w, LPARAM) {
     switch (msg) {
     case WM_INITDIALOG: {
         bassmax::UiLoadFromSettings(hwnd);
+        bassmax::UiUpdateInput(hwnd);
+        SetTimer(hwnd, kDlgTimer, 500, nullptr);
         HICON hIcon = LoadAppIcon(IDI_APP, GetSystemMetrics(SM_CXSMICON),
                                   GetSystemMetrics(SM_CYSMICON));
         if (hIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIcon);
@@ -154,10 +157,17 @@ INT_PTR CALLBACK SettingsDlgProc(HWND hwnd, UINT msg, WPARAM w, LPARAM) {
         }
         return TRUE;
     }
+    case WM_TIMER:
+        if (w == kDlgTimer) {
+            bassmax::UiUpdateInput(hwnd);
+            return TRUE;
+        }
+        break;
     case WM_CLOSE:
         DestroyWindow(hwnd);
         return TRUE;
     case WM_DESTROY:
+        KillTimer(hwnd, kDlgTimer);
         g_dlg = nullptr;
         if (g_solo) PostQuitMessage(0);               // 独立设置模式: 关窗即退出
         return TRUE;

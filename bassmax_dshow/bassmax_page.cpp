@@ -15,7 +15,11 @@ CUnknown* WINAPI CBassMaxPage::CreateInstance(LPUNKNOWN pUnk, HRESULT* phr) {
 }
 
 HRESULT CBassMaxPage::OnActivate() {
-    if (m_Dlg) bassmax::UiLoadFromSettings(m_Dlg);
+    if (m_Dlg) {
+        bassmax::UiLoadFromSettings(m_Dlg);
+        bassmax::UiUpdateInput(m_Dlg);
+        SetTimer(m_Dlg, 2, 500, nullptr);     // 刷新「滤镜输入声道」
+    }
     return S_OK;
 }
 
@@ -29,6 +33,12 @@ HRESULT CBassMaxPage::OnApplyChanges() {
 
 INT_PTR CBassMaxPage::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     switch (uMsg) {
+        case WM_TIMER:
+            if (wParam == 2) { bassmax::UiUpdateInput(hwnd); return TRUE; }
+            break;
+        case WM_DESTROY:
+            KillTimer(hwnd, 2);
+            break;
         case WM_HSCROLL:
             bassmax::UiUpdateLabels(hwnd);
             m_bDirty = TRUE;

@@ -756,3 +756,384 @@ CheckTransform(新输入类型, m_pOutput->CurrentMediaType())   // baseclasses/
   `BassMax 1.0.4` 附带三个产物。
 - `bassmax_core.hpp` **一行未改**，DSP 输出与 1.0.3 逐位相同；本次只动滤镜内核与托盘线程。
 
+
+---
+
+## 18. mpv 集成（2026-11-11）— `bassmax_relay.exe`
+
+### 18.1 出发点
+
+mpv 无法挂任何外部音频 DSP，逐条查证过：
+
+| 尝试 | 结果 |
+|---|---|
+| `--af=lavfi=[ladspa]` / `[lv2]` | `No such filter` —— shinchiro 构建未编入 |
+| 替换 `OpenAL32.dll` 代理 | mpv.exe 导入表无 OPENAL32.dll，openal AO 静态链接 |
+| `--ao=pcm` 写命名管道接力 | pcm AO 是 untimed（30 秒音频 164 ms 写完），mpv 关闭 A/V 同步 |
+| 重编 mpv 加 `af=bassmax` | 唯一干净解，但需 MSYS2/mingw 全套依赖，且要顶掉现有构建 |
+
+四个 AO 全静态 → 只能插在设备层。本机已装 VB-Audio Virtual Cable，
+于是：`mpv -> CABLE Input -> 中继 -> 扬声器`。
+
+### 18.2 实现要点
+
+- 采集 CABLE Output（原生格式，本机 96 kHz float），跑同一份 `bassmax_core.hpp`，
+  渲染到默认播放设备并请求 96 kHz + `AUTOCONVERTPCM`，由引擎做 96k->48k。
+- 环形缓冲 1 秒容量，目标水位 40 ms，漂移修正每次回调 ≤64 帧（0.67 ms），
+  不会出现大段补静音的可闻断层。
+- 参数走 `HKCU\Software\BassMax`（与滤镜共用），500 ms 轮询热加载；`Enabled=0` 纯透传。
+- 命名互斥量 `Local\BassMaxRelayInstance` 单实例；**互斥量检查在 LogOpen 之前**，
+  否则 mpv 每次开文件拉一次中继都会把在跑实例的日志截断。
+
+### 18.3 五个坑
+
+1. **采集端 `AUTOCONVERTPCM` 掉 9% 帧率**：空载 30.7 s 只收到 28 s 音频，
+   表现为整链慢 9% + 渲染端持续补静音。改法：采集端用原生格式，转换放渲染端。
+   修完 31 s 墙钟收 31 s 音频，`ins`/`drop`/`underrun` 全 0。
+2. **环形缓冲满/空判断**：`(cap - w + r) % cap` 在环空时算出 0，永久推不进去；
+   改成先算 `used` 再取 `(cap - used)/2`。
+3. **`setvbuf(f, nullptr, _IOLBF, 0)`**：MSVC CRT 判无效参数 → `__fastfail`，
+   退出码 `0xC0000409`，无任何输出（日志文件已创建但为空）。改为每行显式 `fflush`。
+4. **从 mpv 拉起常驻进程不能用同步 `subprocess`**：`mp.command_native` 会阻塞到
+   子进程退出，而中继 `--idle 0` 永不退出 → mpv 卡死在脚本加载阶段（脚本 msg 打完
+   就没了下文，无 `AO:`、无 `A:` 进度、无报错）。之所以"手动先开中继再放片"测不出来：
+   新实例撞上 `Local\BassMaxRelayInstance` 互斥量立刻返回，同步调用瞬间结束。
+   两条独立修复：
+   - Lua 改 `mp.command_native_async`，并 `capture_stdout/stderr=false`
+     （常驻进程的输出会让 mpv 一直攒在内存里）。
+   - exe 加 `--detach`，把继承来的 stdin/stdout/stderr `freopen` 到 `NUL`。
+     Windows 子进程会继承父进程标准句柄，常驻子进程活着就会让
+     `timeout mpv ... | cat` / `$(mpv ...)` 等不到 EOF —— mpv 早退出了 shell 还挂着。
+     实测 `timeout 10 mpv --loop-file=inf | cat`：加 `--detach` 准时 10 s 返回，不加则一直挂。
+5. **`printf` 的 `%ls` 吞整行**：默认 `"C"` locale 无法把中文宽串转多字节，
+   MSVC 的处理是整个 printf 返回 −1 且零输出（不是乱码，是整行消失）。
+   现象：`--list` 的 `== 输出 (播放) ==` 只剩 `==`，日志里
+   `采集: %ls | 渲染: %ls | ring=%dms idle=%ds` 变成空行。
+   wmain 第一句加 `setlocale(LC_ALL, ".UTF-8")` 解决（exe 增大约 31 KB，
+   因为拉进了 locale 支持的 CRT 代码，可接受）。
+
+### 18.4 mpv 侧
+
+`portable_config` 新增 `bassmax.conf`（`include` 在 `audio.conf` 之后）、
+`scripts/bassmax-relay.lua`、`script-opts/bassmax-relay.conf`，
+`input.conf` 加 `Ctrl+b`(切换) / `Ctrl+←/→`(音画偏移)。
+
+**`audio-channels` 必须是 `auto`**：`audio.conf` 的 mode 0 写的是 `auto-safe`，
+该值在 VB-Cable 端点上会让 WASAPI AO 初始化失败，mpv 静默丢弃整条音轨
+（`aid` 停在 `auto`，无声音无报错，`audio-out-params` 不可用）。
+
+**端点解析改成按描述匹配（2026-11-11 晚）**：原来 `cable=` 写死
+`wasapi/{GUID}`，靠"设备不存在才纠正"兜底。这个逻辑在换线缆时是**危险**的——
+旧 GUID 可能依然存在（用户本来就有一对录音用的 CABLE），于是条件不成立，
+声音被静悄悄送进错的那条。现在的规则：
+
+- `cable=CABLE Input` 写描述片段，启动时匹配；写 `wasapi/{GUID}` 时优先认、
+  失效自动回退到 `pattern`。
+- 新增 `force=yes`：启动时**无条件**把 `audio-device` 改到解析结果。
+- 采集端 `--capture` 由发送端描述把 `Input` 换成 `Output` 推导
+  （VB-Audio 的命名是成对的），可用 `capdevice=` 覆盖。
+- 实测：单线缆环境下解析出 `CABLE Output (VB-Audio Virtual Cable)`，
+  峰入 0.199 / 峰出 0.572 不变。
+
+**线缆共用问题（用户提出）**：VB-Cable 是用户自己装的、用于录音的设备，
+mpv 与中继共用同一对会双向污染：录到的东西混进片子声；别人往 Input 送的素材
+被中继当"该播的"放出来（可能啸叫）；对方用独占模式则直接打不开（中继先占）。
+结论是给 mpv 单独一路（VB-CABLE A+B 的 CABLE-A），用户已选此方案，
+待其安装后把 `cable=` 改成 `CABLE-A Input` 即可，其余自动跟随。
+
+> 另注：中继渲染端是"系统默认设备"，本机实测为
+> `27G7K-Ultra (NVIDIA High Definition Audio)`（HDMI），不是 Realtek 扬声器。
+> 要钉死用 `args=... --render "扬声器"`。
+
+### 18.5 验证
+
+| 项 | 结果 |
+|---|---|
+| DSP 自检（旁路/驱动 0-100%/满幅限幅） | 旁路逐样本偏差 0；满幅 60 Hz 峰值 0.9786 未溢出 |
+| 与 `bassmax_cli` 参考对照 | 稳态 RMS −10.65 vs −10.67 dBFS；峰值 0.406 vs 0.4061 |
+| 连续播放 41 s | 入 41 s / 出 41 s，underrun 0、drop 0、补静音 0，ring 3522 帧不动 |
+| 实时性 | 30 s 文件播放耗时 30.1 s |
+| `Ctrl+b` 实时切换 | 中继峰入 0.244 → 切直连 0.000 → 切回 0.244，切换过程无爆音 |
+| 冷启动（中继未跑，脚本自启） | 匹配设备→首帧 290 ms；峰入 0.199 / 峰出 0.572，underrun 0 drop 0 |
+| 跨循环边界 41 s（`--loop-file=inf`） | 入 41 s / 出 41 s，underrun 0 drop 0，ring 1730 帧过边界不变 |
+| 管道场景 | `timeout 10 mpv --loop-file=inf \| cat` 10 s 准时返回，不挂 shell |
+
+> 冷启动用的是自造 220 Hz + 440 Hz 混合信号（理论峰值 0.1985），实测峰入 0.199，
+> 说明采集链是样本级正确的；峰出 0.572 即 +9.1 dB，DSP 确实在链路里。
+
+> 开头约 20 ms 会冲到限幅天花板 0.978，属算法冷启动行为（静音期间向上压缩增益顶到最大），
+> 用 CLI 处理"4 秒静音 + 音调"可复现同样的 0.975 峰值，与中继无关。
+
+## 19. mpv 右键菜单汉化 + 增项（2026-11-11）
+
+**现象**：mpv 右键菜单全是英文。
+
+**结论**：不用改 exe。菜单项来自一个纯文本 `menu.conf`
+（`player/lua/select.lua` 里 `menu_conf_path = "~~/menu.conf"`）；
+`mpv.exe` 里编进去的英文版只是**兜底**（源码 `etc/menu.conf` → 编译期转成
+`etc/menu.conf.inc` 塞进 `default-menu` 属性）。外部文件存在就整个覆盖它。
+
+所以做法是：新建 `portable_config/menu.conf`，重启 mpv 生效。
+
+### 19.1 格式（照抄时最容易错的三点）
+
+```
+标题<TAB>命令<TAB>状态条件...
+```
+
+- **缩进用 Tab**，一层一个 Tab；空格不算层级（`%s*` 会被剥掉再比长度）。
+- **空行 = 分隔线**，但它属于哪一层由**下一行**的缩进决定 —— 分隔线后紧跟的行
+  必须是同一层，否则菜单结构会错位。
+- **不支持 `#` 注释**！`select.lua` 逐行解析，`#` 开头的行会变成一个标题为
+  `#...` 的菜单项。要写说明就放这个文档里，别放 menu.conf。
+- `&` 是助记键（中文标题写成 `播放(&P)`，Windows 会显示成"播放(P)"带下划线）；
+  `&&` 才是真的 `&`。
+- 状态条件：`checked=…` / `disabled=…` / `hidden=…`，值是 mpv 表达式，
+  可用 `p["current-tracks/video/image"]`、`speed`、`idle_active` 等。
+- `$playlist` `$tracks` `$chapters` `$editions` `$profiles` `$audio-devices`
+  `$video-tracks` `$audio-tracks` `$sub-tracks` 是内置动态子菜单。
+
+### 19.2 这次加的东西
+
+在原版英文菜单 1:1 翻译的基础上，多出两个分组（原版没有）：
+
+| 位置 | 项 | 命令 |
+|---|---|---|
+| 画面 → HDR | HDR 直通 / 色调映射 | `script-message hdr-toggle`（= F7） |
+| | 当前 HDR 状态 | `script-message hdr-status`（= F6） |
+| | 恢复系统 HDR | `script-message hdr-restore`（= F8） |
+| | 直通档位 A/B 对比 | `script-message tone-ab`（= F5） |
+| 音频 → BassMax | 开启 / 关闭增强 | `script-binding bassmax-toggle`（= Ctrl+B） |
+| | 音画提前 10 毫秒 | `script-binding bassmax-delay-plus`（= Ctrl+→） |
+| | 音画延后 10 毫秒 | `script-binding bassmax-delay-minus`（= Ctrl+←） |
+
+另外把原版分散的项归了类：硬解放进「画面」，截图三项放一起，
+「画面居中」「不做缩放」改成能看懂的中文。
+
+### 19.3 怎么验证菜单真的解析对了
+
+菜单解析出错时 mpv 只弹一句 `menu.conf is malformed`，很容易漏。
+可靠的验证办法是把它 dump 出来看：
+
+```lua
+-- 临时脚本, 用完删掉
+local utils = require "mp.utils"
+local done = false
+mp.observe_property("vo-configured", "bool", function(_, v)
+    if v and not done then
+        done = true
+        mp.add_timeout(0.4, function ()
+            local f = io.open("D:/menu_dump.json", "w")
+            f:write(utils.format_json(mp.get_property_native("menu-data") or {}))
+            f:close()
+            mp.command("quit")
+        end)
+    end
+end)
+```
+
+```bash
+mpv.exe --no-audio --window-minimized=yes --image-display-duration=5 \
+        --script=D:/dump.lua D:/test.png
+```
+
+`menu_dump.json` 里能看到树形结构、每项的 `cmd` / `state`。
+实测本机导出 18 个顶层菜单、125 个可执行项，中文全部正常。
+
+### 19.4 一个已知限制
+
+原版菜单里的「打开文件」是不存在的：mpv 没有 `open-file` 命令，
+上游也没提供文件对话框。所以这一项没有加，只保留了「剪贴板内容」。
+要文件对话框得靠 AHK 壳或者第三方脚本。
+
+## 20. 独立托盘开关（bassmax_tray.exe，2026-11-11）
+
+**需求**：右下角要有 BassMax 图标，**左键和右键单击都只切总开关**（右键菜单属锦上添花）。
+
+### 20.1 为什么不能复用 DShow 的托盘
+
+`bassmax_dshow/bassmax_tray.cpp` 里的托盘线程活在**滤镜 DLL 内部**：只有
+`StartTray()` 被调用（= 有实例被 `CoCreateInstance` 出来）才启动，线程还靠
+`g_ref` 计数决定图标显不显示。mpv 用 `bassmax_relay.exe` 或内置 `af_bassmax`，
+根本没有 DShow 实例，`g_ref` 恒为 0，图标永远不出现。
+
+结论：**必须有一个独立进程**。新建 `bassmax_tray/`，217 KB，`/MT` 静态链接，
+资源里塞 `bassmax.ico` / `bassmax_off.ico` + 版本块。
+
+### 20.2 交互设计（四个键位都要想清楚）
+
+| 操作 | 结果 | 为什么这么定 |
+|---|---|---|
+| 左键单击 | 切开关 | 用户明确要求 |
+| 右键单击 | 切开关 | 同上，**不弹菜单** |
+| 左键双击 | 设置窗口 | 双击序列会"切两次"，净效果正好抵消，不用加延时判定 |
+| 中键单击 | 菜单（设置 / 开机启动 / 退出） | 左右键都占满了，退出没地方放 |
+
+双击那条**实测过**：`Enabled` 双击前后都是 1，同时弹出「BassMax 音频增强」窗口。
+若改用 `SetTimer(GetDoubleClickTime())` 去等双击判定，每次单击都要等半秒，
+手感直接废掉。
+
+### 20.3 状态同步（三方共用一个值）
+
+`HKCU\Software\BassMax\Enabled`（REG_SZ `"0"`/`"1"`，与 `bassmax_settings.cpp`
+里 `WriteStr` 的格式一致）。实测时间线：
+
+```
+18:42:58.150  参数: Enabled=1 ... -> DSP 开
+18:43:03.250  参数: Enabled=0 ... -> DSP 透传     <- 托盘左键点击
+18:43:06.804  参数: Enabled=1 ... -> DSP 开       <- 托盘右键点击
+18:43:08.321  状态: 入 10s 出 10s | underrun 0 drop 0 | 峰入 0.199 峰出 0.564
+```
+
+中继 500 ms、mpv 滤镜 200 ms 各自轮询，托盘点完不到半秒就生效；反方向也通
+（属性页改了，托盘 500 ms 内换图标颜色）。
+
+### 20.4 设置窗口复用 ax 里的对话框
+
+不复制 UI：托盘 `ShellExecute` 起系统自带的 `rundll32`（家族目录下的那个），
+参数是 `"<ax路径>",BassMaxConfig` —— 和独立设置入口走同一条路。ax 路径三级兜底：
+
+1. `HKCR\CLSID\{C41F7D22-…-C9B1}\InprocServer32` 的默认值（最准）
+2. 和自己同目录的 `bassmax_dshow.ax`
+3. `HKCU\Software\BassMax\AxPath`（手写兜底）
+
+本机 ax 实际在 `C:\Users\Administrator\MyMPC\Codecs\bassmax_dshow.ax`，
+托盘就装在同一目录（这样第 2 级必然命中）。
+
+### 20.5 Win11 的坑：新图标落在溢出区
+
+**第一次运行时图标不在任务栏上，在 `^` 溢出区里。** 截图核对过：主托盘当时只有
+`^`、一个柱状图图标、WorkBuddy、红圈 V、QQ、微信、显示器和时钟，没有 BassMax。
+
+这是 shell 对所有新托盘程序的默认策略，与程序无关。让图标常驻只有一条路：
+点 `^` 把它**拖到**任务栏上（或在 设置 → 个性化 → 任务栏 → 其他系统托盘图标 里打开）。
+shell 把"哪些常驻"记在 `HKCU\Control Panel\NotifyIconSettings\<哈希>`，
+哈希由 shell 自己算（本机现有条目如 `14259807322220025806`、`3808503084256728877`），
+第三方没法可靠地预先写 `IsPromoted=1`，所以这一步只能手动做一次、之后永久记住。
+
+另一个坑：从 shell 里 `Popen` 起的托盘，父进程结束时会被一起带走（本机实测进程
+几分钟后消失）。要常驻得用独立方式拉起（`Start-Process` 或双击）。
+
+### 20.6 两个编译期小坑
+
+1. `.rc` 里必须 `#include <winver.h>`，否则 `VOS_NT_WINDOWS32` 报 `RC2104`。
+2. `swprintf_s` 需要 `<stdio.h>`；`HMENU g_menu` 别漏声明 —— 这两个是首次编译的实际报错。
+
+### 20.7 部署与启动
+
+```
+C:\Users\Administrator\MyMPC\Codecs\bassmax_tray.exe
+```
+
+开机自启走程序自己的中键菜单（写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\BassMaxTray`），
+不额外塞快捷方式。
+
+> 上面这条 20.7 已被 21 节取代：托盘改由 `mplayerl.exe` 拉起，不再开机自启。
+
+---
+
+## 21. 托盘生命周期改由播放器引导器托管（2026-11-11）
+
+**需求**：启动 mpv 并不会自动带出 `bassmax_tray.exe`。与其让它开机自启常驻，
+不如让引导器 `mplayerl.exe` 顺手拉起来，播放器关掉它自己也退。
+
+### 21.1 两处改动
+
+| 程序 | 改动 |
+|---|---|
+| `mplayerl.exe`（`2026-11-03-00-16-22/native64/src/mplayerl.c`） | 启动播放器前先拉起 `Codecs\bassmax_tray.exe --follow "<播放器文件名>"` |
+| `bassmax_tray.exe`（`bassmax_tray/bassmax_tray.cpp`） | 新增 `--follow` 跟随模式；去掉中键菜单里的"开机自动启动" |
+
+**只对 mpv 生效**：`mplayerl.exe` 只在 `mplayerl.ini` 的 `MainPlayer` 文件名以
+`mpv` 开头时才拉托盘，MPC-HC / PotPlayer 走完全原来的逻辑。
+
+### 21.2 跟随模式的三条时间线
+
+| 情形 | 行为 | 常量 |
+|---|---|---|
+| 播放器进程在 | 正常驻留 | — |
+| 播放器全部退出 | 2.5 s 后自退 | `2500 ms` |
+| 30 s 内一直没等到播放器 | 自退（启动失败不留空图标） | `30000 ms` |
+
+判定用 `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` 比对 `szExeFile`，
+逗号分隔支持多个名字，大小写不敏感。快照失败时按"还在"处理，避免把自己误杀。
+
+**为什么不是等 PID**：mpv 可能一次开多个实例，PID 只能盯一个；
+按进程名盯着才能一次覆盖所有实例，而 `mplayerl` 每次启动都会尝试再拉一次托盘，
+单实例互斥量（`Local\BassMaxTraySingleton`）保证第二个立刻退出、不会多出图标。
+
+### 21.3 不再需要开机自启
+
+老版本往 `Run` 里写过 `BassMaxTray`。跟随模式启动时会把这条值删掉
+（`DeleteLegacyStartup()`），中键菜单也只剩「设置 / 退出」。
+
+### 21.4 验证记录
+
+| 场景 | 结果 |
+|---|---|
+| `--follow mpv.exe` + ping 冒充 mpv，10 s 后结束 | 托盘随之退出 |
+| `--follow mpv.exe`，mpv 根本不存在 | 30 s 后自退 |
+| 同时起两个托盘实例 | 进程数始终 1（互斥量生效） |
+| `MainPlayer=ping.exe`（非 mpv） | 托盘 0，播放器正常起来 |
+| `MainPlayer=…\mpv\mpv.exe`（真实 mpv） | mpv 1 / 托盘 1；kill mpv 后 5 s 内托盘 0 |
+| 本机 `MainPlayer=mpc-hc64.exe` | 托盘不启动 —— 符合"其它播放器按原逻辑" |
+
+### 21.5 编译
+
+```bash
+# 托盘
+cd bassmax_tray && bash build.sh          # dist/bassmax_tray.exe
+
+# 引导器 (MSVC, 显式指定 INCLUDE/LIB, 不用 vcvars64.bat)
+#   见 native64/build.cmd；只需 /O1 /MT /utf-8 + wWinMainCRTStartup
+```
+
+部署位置：
+
+```
+C:\Users\Administrator\MyMPC\mplayerl.exe
+C:\Users\Administrator\MyMPC\Codecs\bassmax_tray.exe
+```
+
+## 22. 1.0.7（2026-11-26）— 面板显示滤镜真实输入声道
+
+### 起因
+MpvSettings 1.0.4 曾断言「mpv 的 HDMI 只能 2ch，不是音效滤镜的问题」。2026-11-26 复测推翻：
+mpv 的 `af=bassmax` 位于 AO 下混**之前**，5.1 音轨以 **6ch** 进入滤镜，驱动被 `clamp_drive()` 压到 60%；
+AO 的 2ch 是下混之后的结果。`audio-out-params` 测不到这一点。
+`--audio-channels=stereo` 也救不了（实测滤镜仍 6ch），必须先下混再进滤镜。
+
+### 改动
+- `af_bassmax.c`：`process()` 1 s 节流调用新增 `bm_publish_input()`，上报滤镜实际输入。
+- `bassmax_core_c.cpp`：新增 `bm_publish_input()`，写 `HKCU\Software\BassMax`：
+  `InputChannels` / `InputLayout` / `InputRate` / `InputStamp`（REG_QWORD，5 s 过期）。
+- DShow 侧 `bassmax_settings.cpp/.h` 新增 `SetInputInfo()` / `GetInputInfo()`；
+  `bassmax_dsp.cpp` 的 `SetFormat()` 写完整布局，`Tick()` 每秒续 stamp。
+- `bassmax.rc`：两个对话框在预设按钮右侧新增「滤镜输入」只读文本；
+  `bassmax_ui.h` 的 `UiUpdateInput()` + 两个 500 ms 定时器刷新。
+- `version.h` → 1.0.7；`bassmax_dshow.ax` 191,488 B / md5 `bba08f93eca995b2cebe19c70630ac8d`。
+
+### 验证
+`MpvSettings\_verify\stage108_input_probe.py` 9/9：
+未播放显示 `—`；6ch 播放显示 `6ch / 5.1(side) · 48.0kHz`；
+lavfi 下混后显示 `2ch`；停止 6 s 回退 `—`。截图 `_verify\stage108_panel_6ch.png`。
+
+### 边界
+面板显示的是滤镜输入，不是最终输出——看到 `6ch` 而 AO 是 `2ch` 是正常的。
+两个播放器同时播会竞争同一组注册表键，显示最后写入者。
+
+## 23. 托盘双击与中键统一（2026-11-26）
+
+### 起因
+`bassmax_tray.exe` 双击直接调 `OpenSettings()` 开独立设置窗口，中键弹托盘菜单，两套 UI 观感不一致；
+双击消息序列还会把总开关切两次（净效果抵消）。用户要求二者统一。
+
+### 改动
+- `bassmax_tray.cpp`：`WM_LBUTTONDBLCLK` 由 `OpenSettings()` 改为 `ShowMenu(hwnd)`，与中键完全一致。
+- 菜单里点「设置」才进 `OpenSettings()`；悬浮提示改为「双击/中键 菜单」。
+- 重编 `bassmax_tray.exe`（MSVC /MT），部署安装目录 `Codecs\` 与 `12.mpv\`，三处 md5
+  `d420a49abeb804b41f3fb4a7d86ff010`。版本资源仍 1.0.0.0，未升版。
+
+### 验证
+`MpvSettings\_verify\stage_tray_gesture_probe.py`：真启动托盘后分别发双击/中键回调消息，
+两者都是「菜单窗口=1，设置窗口=无」，PASS。备份 `_bak_tray_20261126_2358\`。

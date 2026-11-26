@@ -1,0 +1,33 @@
+// bassmax_tray.rc — 图标资源
+#include <winver.h>     // VOS_* / VFT_* 常量, 不 include 会报 RC2104
+// 两个 ico 与 DShow 滤镜 / 中继共用同一份 (放在上一级目录)
+//   101 = 开启 (彩色)
+//   102 = 关闭 (灰色)
+
+101 ICON "../bassmax.ico"
+102 ICON "../bassmax_off.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"                     // 简体中文 / Unicode
+        BEGIN
+            VALUE "CompanyName",      "BassMax"
+            VALUE "FileDescription",  "BassMax 托盘图标 (开关)"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "bassmax_tray"
+            VALUE "OriginalFilename", "bassmax_tray.exe"
+            VALUE "ProductName",      "BassMax"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
