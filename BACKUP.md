@@ -1163,3 +1163,29 @@ setting.exe 开）。根因两条，都源于昨天改动只覆盖了 dshow.ax�
 先清空 `InputChannels=0` / `InputStamp=0`，用现成 DirectShow host 播 5.1 测试片，
 decoder 自行写回 `6ch / 48000Hz / 5.1` 且 stamp 新鲜；dshow.ax 导出 `BassMaxConfig`、
 CLSID 注册路径存在；decoder.ax 含两项新字符串。备份 `_bak_dec_20261127_0018\`。
+
+## 25. decoder 托盘加中键开设置（2026-11-27）
+
+### 起因
+decoder 托盘只有双击开设置。双击的消息序列是 `LBUTTONUP -> LBUTTONDBLCLK -> LBUTTONUP`，
+前后两个 UP 各切一次开关，净效果虽然不变，但播放中能看到音效瞬间关-开、图标闪一下。
+用户要求加中键：中键是单条 `WM_MBUTTONUP`，不碰开关，只开设置，更稳。
+
+### 改动
+- `bassmax_decoder_tray.cpp`：`kTrayMsg` 增加 `WM_MBUTTONUP -> OpenSettings()`；
+  双击分支保留（兼容旧习惯）。悬浮提示改「左/右键 开关　中键 设置」，注释同步说明为什么主推中键。
+- `OpenSettings()` 加 1 秒去重（`GetTickCount64`，非阻塞）：中键连点不会起两个设置宿主进程、
+  两个窗口同时改注册表。被拦下时写 `OpenSettings: debounced (N ms)` 日志。
+- 重编 `bassmax_decoder.ax`，182,784 B / md5 `ea6818071e72cc34dec519d756166881`，
+  部署 Codecs 与 `_publish`。二进制内「中键 设置」命中 1 次，旧「双击 设置」为 0。
+
+### 验证
+`MpvSettings\_verify\stage_decoder_mb_20261127_probe.py` **10/10**：真起播放宿主，按 PID 找到
+decoder 托盘窗口后直接投递回调消息——
+中键「面板=1、开关不变」；连发两次中键「面板仍=1」（去重生效）；双击「面板=1、开关不变」；
+左键「开关翻转并可还原」。备份 `_bak_dec_mb_20261127\`。
+
+### 踩坑记录
+探针第一版把 `WM_LBUTTONUP` 写成 `0x0201`（其实是 `WM_LBUTTONDOWN`），左键用例一直 FAIL，
+一度怀疑新加的按键分支有问题。加日志打印常量后才发现 `WM_LBUTTONUP == 0x0202`。
+教训：探针投递鼠标消息时先把 DOWN/UP 常量核对清楚，别用记忆值。
