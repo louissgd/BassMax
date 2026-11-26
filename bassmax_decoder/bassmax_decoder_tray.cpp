@@ -22,9 +22,15 @@
 //
 // 交互: 左键单击 / 右键单击 都 = 开启/关闭。
 //       与 bassmax_dshow.ax 的"右键切总开关"对齐, 同时保留新壳原有的左键开关,
-//       两个键结果一致, 不会出现"按了没反应"。decoder 壳没有设置对话框资源
-//       (当初为躲属性页冲突砍的), 所以不像旧 .ax 那样把左键绑到设置窗口;
-//       也不做右键菜单/退出项 —— 进程内托盘生命周期跟滤镜走, 播放停止图标
+//       两个键结果一致, 不会出现"按了没反应"。
+//       双击 = 打开设置。decoder 壳没有也没必要有自己的对话框资源 (当初为躲
+//       属性页 CLSID 冲突砍的): 设置面板在 bassmax_dshow.ax 里, 两边读写同一份
+//       HKCU\Software\BassMax。2026-11-27 起双击调通用命令
+//       rundll32.exe "....\bassmax_dshow.ax",BassMaxConfig, 与独立托盘的
+//       「设置」菜单项走同一个入口, 不再重复集成界面。
+//       双击的消息序列 LBUTTONUP -> LBUTTONDBLCLK -> LBUTTONUP 把开关切两次,
+//       净效果不变 (和独立托盘一样), 所以不用延时判定。
+//       不做右键菜单/退出项 —— 进程内托盘生命周期跟滤镜走, 播放停止图标
 //       自然消失, 没有"退出"概念。
 //       注意: 只认 *BUTTONUP, 不额外处理 WM_CONTEXTMENU, 否则某些 Windows
 //       版本会两个消息都发, 一次右键变成翻转两次 (看起来像没反应)。
@@ -49,6 +55,9 @@ const UINT      kWakeMsg  = WM_APP + 102;   // 引用数变化 -> 重算显隐
 const UINT_PTR  kTimerId  = 1;             // 400ms 同步外部改动
 const UINT      kTrayId   = 1;
 const wchar_t*  kWndClass = L"BassMaxDecoderTrayWnd";  // 与旧 .ax 的 BassMaxTrayWnd 分开
+
+// dshow.ax 的 CLSID (设置窗口 BassMaxConfig 的宿主, 与 decoder 的 CLSID 不同)
+const wchar_t*  kDshowClsid = L"CLSID\\{C41F7D22-6B18-4A93-8E52-1D7A4F60C9B1}\\InprocServer32";
 
 // ---- 诊断日志: 与 bassmax_decoder.cpp 的 BLog 写同一个文件 ----
 void TLog(const char* fmt, ...) {
@@ -140,7 +149,59 @@ HICON LoadIconSmart(int resId, const wchar_t* resName, const wchar_t* fileName) 
 
 void SetTip(bool on) {
     _snwprintf_s(s_nid.szTip, sizeof(s_nid.szTip) / sizeof(wchar_t), _TRUNCATE,
-                  L"BassMax · %s (左/右键单击切换)", on ? L"已开启" : L"已关闭");
+                  L"BassMax · %s\n左/右键 开关　双击 设置", on ? L"已开启" : L"已关闭");
+}
+
+// ---- 双击打开设置: 找 dshow.ax -> 调它的 BassMaxConfig 导出 -----------------
+// decoder 不集成对话框资源, 设置窗口全在 dshow.ax 里, 两边共用注册表。
+// 路径兜底与独立 bassmax_tray.exe 的 FindAx 一致: CLSID 注册 > 同目录 > AxPath。
+bool FindDshowAx(wchar_t* out, DWORD cch) {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, kDshowClsid, 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+        DWORD cb = cch * sizeof(wchar_t), type = 0;
+        LONG r = RegQueryValueExW(hk, nullptr, nullptr, &type, (BYTE*)out, &cb);
+        RegCloseKey(hk);
+        if (r == ERROR_SUCCESS && out[0] &&
+            GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES)
+            return true;
+    }
+    HMODULE mod = ModuleHandle();
+    if (mod) {
+        wchar_t self[MAX_PATH] = {};
+        GetModuleFileNameW(mod, self, MAX_PATH);
+        wchar_t* slash = wcsrchr(self, L'\\');
+        if (slash) {
+            *(slash + 1) = 0;
+            wcsncat_s(self, MAX_PATH, L"bassmax_dshow.ax", _TRUNCATE);
+            if (GetFileAttributesW(self) != INVALID_FILE_ATTRIBUTES) {
+                wcscpy_s(out, cch, self);
+                return true;
+            }
+        }
+    }
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\BassMax", 0, KEY_READ, &hk)
+        == ERROR_SUCCESS) {
+        DWORD cb = cch * sizeof(wchar_t), type = 0;
+        LONG r = RegQueryValueExW(hk, L"AxPath", nullptr, &type, (BYTE*)out, &cb);
+        RegCloseKey(hk);
+        if (r == ERROR_SUCCESS && out[0] &&
+            GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES)
+            return true;
+    }
+    return false;
+}
+
+void OpenSettings() {
+    wchar_t ax[MAX_PATH] = {};
+    if (!FindDshowAx(ax, MAX_PATH)) {
+        // 播放器进程里不弹模态 MessageBox, 免得卡住拆图/音频线程; 只记日志
+        TLog("OpenSettings: bassmax_dshow.ax not found");
+        return;
+    }
+    wchar_t args[MAX_PATH + 64];
+    swprintf_s(args, L"\"%s\",BassMaxConfig", ax);
+    ShellExecuteW(nullptr, L"open", L"rundll32.exe", args, nullptr, SW_SHOWNORMAL);
+    TLog("OpenSettings: launched %ls", ax);
 }
 
 void ShowIcon(bool on) {
@@ -204,8 +265,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case kTrayMsg: {
         const WORD btn = LOWORD(l);
-        if (btn == WM_LBUTTONUP)      Toggle(L"LEFT");    // 新壳原有习惯
-        else if (btn == WM_RBUTTONUP) Toggle(L"RIGHT");   // 对齐 bassmax_dshow.ax
+        if (btn == WM_LBUTTONUP)          Toggle(L"LEFT");     // 新壳原有习惯
+        else if (btn == WM_RBUTTONUP)     Toggle(L"RIGHT");    // 对齐 bassmax_dshow.ax
+        else if (btn == WM_LBUTTONDBLCLK) OpenSettings();      // 双击: 设置 (通用命令)
         return 0;
     }
     case kWakeMsg:

@@ -1137,3 +1137,29 @@ lavfi 下混后显示 `2ch`；停止 6 s 回退 `—`。截图 `_verify\stage108
 ### 验证
 `MpvSettings\_verify\stage_tray_gesture_probe.py`：真启动托盘后分别发双击/中键回调消息，
 两者都是「菜单窗口=1，设置窗口=无」，PASS。备份 `_bak_tray_20261126_2358\`。
+
+## 24. decoder 补齐：输入声道上报 + 双击开设置（2026-11-27）
+
+### 起因
+MPC-BE 播放时设置面板红框显示「未播放」，且 decoder 托盘没有设置入口（只能用外部
+setting.exe 开）。根因两条，都源于昨天改动只覆盖了 dshow.ax：
+1. `bassmax_decoder.ax` 停在 11-11 的旧构建，二进制里没有 `InputChannels` / `InputStamp`
+   上报代码。它和 dshow.ax 共用 `bassmax_dsp.cpp` 源码，但只重编了后者。
+2. decoder 托盘注释明写「没有设置对话框资源，不绑设置窗口」——当初为躲属性页 CLSID
+   冲突砍的。用户拍板：不用重复集成界面，直接调通用命令即可。
+
+### 改动
+- `bassmax_decoder_tray.cpp`：新增 `FindDshowAx()`（CLSID 注册 > 同目录 > AxPath 三级兜底）
+  与 `OpenSettings()`；`WM_LBUTTONDBLCLK` 调通用命令 `rundll32 "…\bassmax_dshow.ax",BassMaxConfig`；
+  悬浮提示改「左/右键 开关　双击 设置」。左/右键单击仍是切总开关，双击两次 UP 抵消。
+- 重编 `bassmax_decoder.ax`（带上新版 `bassmax_dsp.cpp` 的 `SetInputInfo` / `Tick` 续 stamp），
+  182,784 B / md5 `d92952c8f5d04cc345413fe769980614`，部署 Codecs 与 `_publish`。
+  二进制内 `InputChannels` / `BassMaxConfig` 均命中。
+- 共用注册表是这套方案成立的前提：两个 .ax 读写同一份 `HKCU\Software\BassMax`，
+  decoder 不需要自己的对话框资源。
+
+### 验证
+`MpvSettings\_verify\stage_decoder_20261127_probe.py` 10/10：
+先清空 `InputChannels=0` / `InputStamp=0`，用现成 DirectShow host 播 5.1 测试片，
+decoder 自行写回 `6ch / 48000Hz / 5.1` 且 stamp 新鲜；dshow.ax 导出 `BassMaxConfig`、
+CLSID 注册路径存在；decoder.ax 含两项新字符串。备份 `_bak_dec_20261127_0018\`。
