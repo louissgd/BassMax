@@ -23,13 +23,15 @@
 // 交互: 左键单击 / 右键单击 都 = 开启/关闭。
 //       与 bassmax_dshow.ax 的"右键切总开关"对齐, 同时保留新壳原有的左键开关,
 //       两个键结果一致, 不会出现"按了没反应"。
-//       双击 = 打开设置。decoder 壳没有也没必要有自己的对话框资源 (当初为躲
-//       属性页 CLSID 冲突砍的): 设置面板在 bassmax_dshow.ax 里, 两边读写同一份
-//       HKCU\Software\BassMax。2026-11-27 起双击调通用命令
+//       中键 = 打开设置 (推荐), 双击 = 打开设置 (保留, 兼容旧习惯)。
+//       decoder 壳没有也没必要有自己的对话框资源 (当初为躲属性页 CLSID 冲突
+//       砍的): 设置面板在 bassmax_dshow.ax 里, 两边读写同一份
+//       HKCU\Software\BassMax。两个手势都调通用命令
 //       rundll32.exe "....\bassmax_dshow.ax",BassMaxConfig, 与独立托盘的
 //       「设置」菜单项走同一个入口, 不再重复集成界面。
-//       双击的消息序列 LBUTTONUP -> LBUTTONDBLCLK -> LBUTTONUP 把开关切两次,
-//       净效果不变 (和独立托盘一样), 所以不用延时判定。
+//       为什么主推中键: 双击的消息序列是 LBUTTONUP -> LBUTTONDBLCLK ->
+//       LBUTTONUP, 前后两个 UP 会各切一次开关, 净效果虽然不变, 但播放中能看到
+//       音效瞬间关-开、图标闪一下。中键是单条 WM_MBUTTONUP, 不碰开关, 只开设置。
 //       不做右键菜单/退出项 —— 进程内托盘生命周期跟滤镜走, 播放停止图标
 //       自然消失, 没有"退出"概念。
 //       注意: 只认 *BUTTONUP, 不额外处理 WM_CONTEXTMENU, 否则某些 Windows
@@ -149,7 +151,7 @@ HICON LoadIconSmart(int resId, const wchar_t* resName, const wchar_t* fileName) 
 
 void SetTip(bool on) {
     _snwprintf_s(s_nid.szTip, sizeof(s_nid.szTip) / sizeof(wchar_t), _TRUNCATE,
-                  L"BassMax · %s\n左/右键 开关　双击 设置", on ? L"已开启" : L"已关闭");
+                  L"BassMax · %s\n左/右键 开关　中键 设置", on ? L"已开启" : L"已关闭");
 }
 
 // ---- 双击打开设置: 找 dshow.ax -> 调它的 BassMaxConfig 导出 -----------------
@@ -192,6 +194,14 @@ bool FindDshowAx(wchar_t* out, DWORD cch) {
 }
 
 void OpenSettings() {
+    // 去重: 中键/双击连点会起两个 rundll32、两个设置窗口同时改注册表,
+    // 1 秒内只认第一次。用 tick 而不是 WaitForSingleObject, 不阻塞托盘线程。
+    static ULONGLONG s_lastOpen = 0;
+    ULONGLONG now = GetTickCount64();
+    if (s_lastOpen && now - s_lastOpen < 1000) {
+        TLog("OpenSettings: debounced (%llu ms)", (unsigned long long)(now - s_lastOpen));
+        return;
+    }
     wchar_t ax[MAX_PATH] = {};
     if (!FindDshowAx(ax, MAX_PATH)) {
         // 播放器进程里不弹模态 MessageBox, 免得卡住拆图/音频线程; 只记日志
@@ -201,6 +211,7 @@ void OpenSettings() {
     wchar_t args[MAX_PATH + 64];
     swprintf_s(args, L"\"%s\",BassMaxConfig", ax);
     ShellExecuteW(nullptr, L"open", L"rundll32.exe", args, nullptr, SW_SHOWNORMAL);
+    s_lastOpen = now;
     TLog("OpenSettings: launched %ls", ax);
 }
 
@@ -267,7 +278,8 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         const WORD btn = LOWORD(l);
         if (btn == WM_LBUTTONUP)          Toggle(L"LEFT");     // 新壳原有习惯
         else if (btn == WM_RBUTTONUP)     Toggle(L"RIGHT");    // 对齐 bassmax_dshow.ax
-        else if (btn == WM_LBUTTONDBLCLK) OpenSettings();      // 双击: 设置 (通用命令)
+        else if (btn == WM_MBUTTONUP)     OpenSettings();      // 中键: 设置 (主推, 不动开关)
+        else if (btn == WM_LBUTTONDBLCLK) OpenSettings();      // 双击: 设置 (兼容保留)
         return 0;
     }
     case kWakeMsg:
