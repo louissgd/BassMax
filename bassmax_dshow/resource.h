@@ -32,3 +32,6 @@
 #define IDC_TXT_TREBLE        1019
 #define IDC_LBL_TREBLE        1020
 #define IDC_HINT4             1021   // 声道适用范围说明
+#define IDC_LBL_INPUT         1022   // 滤镜输入声道 (红框标题)
+#define IDC_TXT_INPUT         1023   // 滤镜输入声道 (数值)
+#define IDC_TXT_INPUT_SUB     1024   // 滤镜输入声道 (布局/采样率)

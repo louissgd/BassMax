@@ -33,4 +33,16 @@ bool     TrayEnabled();
 // 值不全(用户正改到一半)时本次不采纳, 避免把参数刷成默认。
 LONG     ReloadFromRegistry();
 
+// ---- 滤镜真实输入声道布局 (面板红框显示用) ----
+// 音频滤镜 (mpv 的 af_bassmax / 本 .ax 的 Dsp) 在 SetFormat/首帧时写,
+// 面板定时读。stamp = GetTickCount64, 超过 5 s 视为没有播放。
+struct InputInfo {
+    int     channels;    // 0 = 无数据/过期
+    int     rate;
+    wchar_t layout[64];  // 例如 L"5.1(side)" / L"stereo"
+    unsigned long long stamp;
+};
+InputInfo GetInputInfo();
+void      SetInputInfo(int channels, int rate, const wchar_t *layout);
+
 } // namespace bassmax

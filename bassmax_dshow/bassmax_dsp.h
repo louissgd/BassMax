@@ -109,4 +109,5 @@ private:
     int   m_frameBytes = 0;
     bool  m_isFloat    = false;
     bool  m_processable = false;
+    ULONGLONG m_inputStamp = 0;   // 输入声道上次上报 (1 s 节流)
 };

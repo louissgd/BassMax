@@ -9,6 +9,8 @@
 | DirectShow 滤镜 | `bassmax_dshow.ax` (188 KB) | MPC-HC / PotPlayer 实时播放 | 44.1k 184× |
 | Chrome 扩展 | `bassmax_chrome_v1.0.0.zip` | 浏览器标签页实时处理 | 实时 |
 | 命令行转码器 | `bassmax_cli.exe` (283 KB) | 离线批量 / 管道 | 165–210× |
+| mpv 音频中继 | `bassmax_relay.exe` (300 KB) | mpv 实时播放 (经 VB-Cable) | 实时 |
+| 托盘开关 | `bassmax_tray.exe` (219 KB) | 右下角图标, 左右键单击切总开关 (随 mpv 起停) | — |
 
 三者共用同一份 `bassmax_core.hpp`，DSP 一行没改。Chrome 版逐行移植到 AudioWorklet，与 C++ 参考实现做过逐样本比对（相对差 −97 ~ −101 dB）；CLI 版直接 `#include` 同一个头文件，与 DirectShow 版输出偏差 ≤1 LSB。
 
@@ -66,6 +68,9 @@ BassMax/
 │   ├── popup.html/.css/.js   #   控制面板
 │   └── test/                 #   与 C++ 参考的逐样本比对脚本
 │
+├── bassmax_relay/           # mpv 专用: WASAPI 中继 (采集 VB-Cable -> DSP -> 声卡)
+│   ├── bassmax_relay.cpp    #   采集/渲染/环形缓冲/漂移修正/自检
+│   └── build.sh             #   一键构建 -> bassmax_relay.exe
 └── bassmax_cli/              # 命令行转码器（Windows）
     ├── bassmax_cli.cpp       #   WAV / 管道读写, 流式处理
     ├── bmx.cmd / bmrun.cmd   #   ffmpeg 包装脚本
@@ -475,6 +480,31 @@ MPC-BE graph: [Source] --(压缩)--> [BMD.In]   [BMD.Out] --(PCM)--> [Audio Swit
 > 测试宿主的 `--switch` 要用**同格式**文件（裸 `File Source (Async)` 需要图管理器自动插 Splitter）；换成结构不同的容器会得到 `VFW_E_CANNOT_CONNECT`，那是宿主脚本的局限，不是滤镜回归。
 
 ---
+
+## 六·补二、mpv 集成（`bassmax_relay.exe`）
+
+mpv 没有外部音频 DSP 挂载点：内置 `lavfi` 桥没有编入 `ladspa`/`lv2`，四个 AO
+(wasapi/openal/null/pcm) 全部静态链接进 `mpv.exe`（导入表里连 `OPENAL32.dll` 都没有），
+`--ao=pcm` 又是 untimed（实测 30 秒音频 164 ms 写完，mpv 会关掉 A/V 同步）。
+所以 BassMax 插在**设备层**：
+
+```
+mpv -> CABLE Input (VB-Cable) -> bassmax_relay.exe -> 扬声器
+                                  └ 采集 CABLE Output, 跑同一份 Core
+```
+
+mpv 面对的仍是真实端点，时钟真实，A/V 同步 / 拖动 / 变速全正常，代价是一段固定延迟
+（约 90 ms，用 `audio-delay` 抵消）。参数与滤镜共用 `HKCU\Software\BassMax`，播放中可改。
+
+`MyMPC\MediaPlayer\mpv\portable_config` 已配好 `bassmax.conf` + `scripts/bassmax-relay.lua`：
+`Ctrl+b` 实时切「中继 / 直连」，`Ctrl+←/→` 调音画偏移。
+
+> 注意：`audio-channels` 必须 `auto` 不能 `auto-safe` —— 后者在 VB-Cable 端点上会让
+> WASAPI AO 初始化失败，mpv 会静默丢掉整条音轨（没声音也没报错）。
+
+细节、五个踩过的坑（采集端 `AUTOCONVERTPCM` 掉 9% 帧率、环形缓冲满/空判断、
+`setvbuf(_IOLBF,0)` 触发 `__fastfail`、从 mpv 拉起常驻进程必须用异步 `subprocess`
+并让子进程 `--detach` 扔掉继承的管道）见 [`bassmax_relay/README.md`](bassmax_relay/README.md)。
 
 ## 七、参与改进
 

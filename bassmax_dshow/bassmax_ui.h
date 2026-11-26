@@ -59,6 +59,27 @@ inline void UiLoadFromSettings(HWND hwnd) {
     UiUpdateLabels(hwnd);
 }
 
+// 红框里的「滤镜输入声道」: 读注册表里滤镜上报的真实布局。
+// 未播放 / 超过 5 s 没刷新 -> channels=0 -> 显示 "—"。
+inline void UiUpdateInput(HWND hwnd) {
+    InputInfo in = GetInputInfo();
+    wchar_t buf[96];
+    if (in.channels <= 0) {
+        SetDlgItemTextW(hwnd, IDC_TXT_INPUT, L"—");
+        SetDlgItemTextW(hwnd, IDC_TXT_INPUT_SUB, L"未播放");
+        return;
+    }
+    swprintf_s(buf, L"%dch", in.channels);
+    SetDlgItemTextW(hwnd, IDC_TXT_INPUT, buf);
+    if (in.layout[0] && in.rate > 0)
+        swprintf_s(buf, L"%s · %.1fkHz", in.layout, in.rate / 1000.0);
+    else if (in.layout[0])
+        swprintf_s(buf, L"%s", in.layout);
+    else
+        swprintf_s(buf, L"%d Hz", in.rate);
+    SetDlgItemTextW(hwnd, IDC_TXT_INPUT_SUB, buf);
+}
+
 // 点击预设按钮后重新勾选 (单选按钮组在对话框里会自动取消其它项, 这里只做兜底)
 inline int UiPresetClicked(HWND hwnd, int id) {
     if (id < IDC_PRE0 || id > IDC_PRE5) return -1;

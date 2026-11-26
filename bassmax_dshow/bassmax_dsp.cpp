@@ -138,6 +138,19 @@ void BassMaxDsp::ApplySettings() {
 
 void BassMaxDsp::Tick() {
     if (bassmax::SettingsGen() != m_gen) ApplySettings();
+    // 面板 5 s 过期: 播放中每秒续一次 stamp。SetFormat 里已写完整布局,
+    // 这里只把 stamp 刷新 (布局没变就不重复写字符串, 省注册表开销)。
+    ULONGLONG now = GetTickCount64();
+    if (m_processable && m_ch > 0 && now - m_inputStamp > 1000ULL) {
+        m_inputStamp = now;
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\BassMax", 0,
+                          KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            RegSetValueExW(hk, L"InputStamp", 0, REG_QWORD,
+                           (const BYTE*)&now, sizeof(now));
+            RegCloseKey(hk);
+        }
+    }
 }
 
 bool BassMaxDsp::ReserveScratch(size_t frames) {
@@ -187,6 +200,19 @@ bool BassMaxDsp::SetFormat(const CMediaType* mt) {
     if (changed) {
         RebuildCores();
         ApplySettings();            // m_ch 变了 -> 重算驱动上限, 并且把参数写进新 core
+        // 面板红框显示用: 报告滤镜真正收到的声道布局 (不是 AO 下混后的结果)
+        const wchar_t* layout = L"unknown";
+        if (f.ch == 1)     layout = L"mono";
+        else if (f.ch == 2) layout = L"stereo";
+        else if (f.ch == 6) layout = L"5.1";
+        else if (f.ch == 8) layout = L"7.1";
+        else {
+            static wchar_t buf[32];
+            swprintf_s(buf, L"%dch", f.ch);
+            layout = buf;
+        }
+        bassmax::SetInputInfo(f.ch, (int)f.sr, layout);
+        m_inputStamp = GetTickCount64();
     }
     return true;
 }

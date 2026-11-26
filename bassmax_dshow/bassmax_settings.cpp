@@ -187,4 +187,52 @@ LONG ReloadFromRegistry() {
     return g;
 }
 
+// ---------------------------------------------------------------- 输入声道
+// 由音频滤镜写 (mpv 的 af_bassmax 与本 .ax 的 Dsp 都写同一份), 面板读。
+void SetInputInfo(int channels, int rate, const wchar_t *layout) {
+    HKEY hk = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kKey, 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &hk, nullptr) != ERROR_SUCCESS)
+        return;
+    DWORD d = (DWORD)(channels > 0 ? channels : 0);
+    RegSetValueExW(hk, L"InputChannels", 0, REG_DWORD, (const BYTE*)&d, sizeof(d));
+    d = (DWORD)(rate > 0 ? rate : 0);
+    RegSetValueExW(hk, L"InputRate", 0, REG_DWORD, (const BYTE*)&d, sizeof(d));
+    const wchar_t* l = layout ? layout : L"";
+    RegSetValueExW(hk, L"InputLayout", 0, REG_SZ, (const BYTE*)l,
+                   (DWORD)((wcslen(l) + 1) * sizeof(WCHAR)));
+    ULONGLONG stamp = GetTickCount64();
+    RegSetValueExW(hk, L"InputStamp", 0, REG_QWORD, (const BYTE*)&stamp, sizeof(stamp));
+    RegCloseKey(hk);
+}
+
+InputInfo GetInputInfo() {
+    InputInfo info = {};
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ, &hk) != ERROR_SUCCESS)
+        return info;
+
+    DWORD type = 0, cb = sizeof(DWORD), ch = 0;
+    if (RegQueryValueExW(hk, L"InputChannels", nullptr, &type, (BYTE*)&ch, &cb)
+        == ERROR_SUCCESS && type == REG_DWORD)
+        info.channels = (int)ch;
+    cb = sizeof(DWORD);
+    DWORD rate = 0;
+    if (RegQueryValueExW(hk, L"InputRate", nullptr, &type, (BYTE*)&rate, &cb)
+        == ERROR_SUCCESS && type == REG_DWORD)
+        info.rate = (int)rate;
+    cb = sizeof(info.layout) - sizeof(wchar_t);
+    RegQueryValueExW(hk, L"InputLayout", nullptr, &type, (BYTE*)info.layout, &cb);
+    info.layout[(sizeof(info.layout)/sizeof(wchar_t)) - 1] = 0;
+    cb = sizeof(info.stamp);
+    RegQueryValueExW(hk, L"InputStamp", nullptr, &type, (BYTE*)&info.stamp, &cb);
+
+    RegCloseKey(hk);
+    // 5 s 没刷新视为没在播放
+    ULONGLONG now = GetTickCount64();
+    if (info.stamp == 0 || now - info.stamp > 5000ULL)
+        info.channels = 0;
+    return info;
+}
+
 } // namespace bassmax
