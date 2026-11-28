@@ -1189,3 +1189,36 @@ decoder 托盘窗口后直接投递回调消息——
 探针第一版把 `WM_LBUTTONUP` 写成 `0x0201`（其实是 `WM_LBUTTONDOWN`），左键用例一直 FAIL，
 一度怀疑新加的按键分支有问题。加日志打印常量后才发现 `WM_LBUTTONUP == 0x0202`。
 教训：探针投递鼠标消息时先把 DOWN/UP 常量核对清楚，别用记忆值。
+
+## 26. 三托盘统一最简交互 + 版本 1.0.8（2026-11-28）
+
+### 起因
+三个托盘各自演化出不同手势：独立 `bassmax_tray.exe` 左右键都切开关、双击/中键弹菜单
+（菜单里才有「设置 / 退出」）；`decoder.ax` 左右键切开关、双击/中键开设置；
+`dshow.ax` 左键设置、右键开关。用户要求全部收敛成「左键设置、右键开关」，
+双击/中键一律不响应，也不保留退出项（关播放器自动退）。版本统一 1.0.8。
+
+### 改动
+- `bassmax_tray/bassmax_tray.cpp`：左键走 `OpenSettings()`，右键保留 `Toggle()`；
+  删除 `ShowMenu()`、`IDM_SETTINGS/IDM_QUIT`、`WM_COMMAND` 菜单分支、双击/中键分支和
+  `g_menu`。`OpenSettings()` 加 1 秒去重（双击 = 两次左键，只开一个窗口）。
+- `bassmax_decoder/bassmax_decoder_tray.cpp`：左键由 `Toggle` 改为 `OpenSettings()`，
+  右键保留 `Toggle()`（签名简化、日志固定 `RIGHT CLICK`）；删除双击/中键分支。
+  `OpenSettings()` 原有 1 秒去重继续复用。
+- `bassmax_dshow`：交互本来就是最简，**只改 `version.h` → 1.0.8**，托盘逻辑零改动。
+- 版本资源统一 1.0.8.0：`bassmax_tray.rc` 由 1.0.0.0 升上来；`bassmax_decoder.rc`
+  原本没有 VERSIONINFO，新增块并复用 `../bassmax_dshow/version.h` 作为唯一来源，
+  `build.sh` 的 rc 命令补 `/I../bassmax_dshow`。
+- 文档同步：`README.md`（版本、形态表、验证汇总、decoder 托盘节）、
+  `bassmax_tray/README.md`（交互表、已知限制），新建根目录 `更新计划总览.md`。
+
+### 验证
+- 三个 `build.sh` 全部零错误重编：`bassmax_tray.exe` 218,112 B、
+  `bassmax_decoder.ax` 183,808 B、`bassmax_dshow.ax` 191,488 B。
+- `VersionInfo` 三件产物均为 `FileVersion=ProductVersion=1.0.8.0`；
+  二进制内新提示串命中、旧串「双击/中键 菜单」「中键 设置」均为 0。
+- 实测独立托盘（投递 WM_TRAY 回调）：右键翻转并还原 `Enabled`，中键/双击不改开关、
+  不开面板，左键打开设置面板。注册表已还原原值。
+- **待补**：decoder / dshow 真播放器里各点一遍（本次只做了构建与独立托盘实测）。
+  按仓库惯例，部署 `C:\Users\Administrator\MyMPC\Codecs\` 与 `D:\MyMPC_CG_x64\12.mpv\`
+  之后再跑一遍手势探针。

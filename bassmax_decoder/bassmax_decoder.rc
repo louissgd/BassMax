@@ -3,5 +3,36 @@
 // which registers the resource under a STRING name instead of the numeric ID.
 // IDs are written literally on purpose; must match resource.h.
 // Icon file names carry no path: rc.exe finds them via /I<Claw root>.
+#include <winver.h>
+#include "version.h"    // shared single source: ../bassmax_dshow/version.h
+
 201  ICON  "bassmax.ico"
 202  ICON  "bassmax_off.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    BASSMAX_VER_MAJOR,BASSMAX_VER_MINOR,BASSMAX_VER_PATCH,BASSMAX_VER_BUILD
+ PRODUCTVERSION BASSMAX_VER_MAJOR,BASSMAX_VER_MINOR,BASSMAX_VER_PATCH,BASSMAX_VER_BUILD
+ FILEFLAGSMASK  0x3fL
+ FILEFLAGS      0x0L
+ FILEOS         VOS_NT_WINDOWS32
+ FILETYPE       VFT_DLL
+ FILESUBTYPE    0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName",      "BassMax"
+            VALUE "FileDescription",  "BassMax Audio Enhancer (DirectShow decoder filter)"
+            VALUE "FileVersion",      BASSMAX_VER_STR4
+            VALUE "InternalName",     "bassmax_decoder"
+            VALUE "OriginalFilename", "bassmax_decoder.ax"
+            VALUE "ProductName",      "BassMax Audio Enhancer"
+            VALUE "ProductVersion",   BASSMAX_VER_STR4
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

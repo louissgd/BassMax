@@ -4,29 +4,20 @@
 // (MPC-HC / PotPlayer) 建了图才会出现。mpv 用的是内置滤镜 af_bassmax, 没有 DShow
 // 实例, 所以右下角什么都不显示。这个程序独立常驻, 谁在放音都管。
 //
-// 交互 (刻意极简):
-//   左键单击  -> 开/关总开关
-//   右键单击  -> 开/关总开关   (两个键都只切开关, 不弹菜单)
-//   左键双击  -> 同中键: 弹菜单 (设置 / 退出)
-//   中键单击  -> 菜单 (设置 / 退出)   <- 唯一的退出入口
-//   菜单里的「设置」才打开设置窗口, 双击不直接开, 保证两种手势看到的 UI 完全一致。
+// 交互 (2026-11-28 起, 三个 BassMax 托盘完全一致, 刻意极简):
+//   左键单击  -> 打开设置窗口
+//   右键单击  -> 开/关总开关
+//   双击 / 中键 -> 不响应 (双击仍会被系统拆成两次左键, 靠 1 秒去重只开一个设置窗口)
+//   不做右键菜单, 也没有「退出」项 —— 播放器关了自己退。
 //
 // 由 mplayerl.exe 启动时带 --follow <exe名[,exe名]>: 播放器退出后自己也退出,
 // 所以不需要开机自启, 也不会留下一个没人用的常驻图标。
-// 不带 --follow 手动启动 = 原来的常驻行为。
+// 不带 --follow 手动启动 = 原来的常驻行为 (要结束得走任务管理器)。
 //
 // 状态来源与出口都是 HKCU\Software\BassMax\Enabled (REG_SZ "0"/"1"),
 // 和 DShow 滤镜、bassmax_relay.exe、mpv 的 af_bassmax 读的是同一份值:
 //   - 托盘切了 -> 各处 200/400 ms 内自己跟上
 //   - 别处改了 -> 托盘的 500 ms 轮询跟上 (图标跟着变色)
-//
-// 双击为什么不会把状态来回切两次: 双击的消息序列是
-//   LBUTTONUP(切一次) -> LBUTTONDBLCLK(弹菜单) -> LBUTTONUP(又切一次)
-// 正好抵消, 净效果是"状态不变 + 弹出菜单"。所以不用加 500ms 延时去等双击判定。
-//
-// 2026-11-26: 双击原本直接调 OpenSettings() 打开 rundll32 的设置窗口, 和中键弹菜单
-// 是两套 UI, 用户看到"两种显示不一样"。统一成双击 = 中键, 都走 ShowMenu(),
-// 菜单里点「设置」才进 OpenSettings() —— 两种手势走到设置窗口的路径从此完全相同。
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -45,9 +36,6 @@
 #define TIMER_POLL    1
 #define POLL_MS       500
 
-#define IDM_SETTINGS  40001
-#define IDM_QUIT      40003
-
 static const wchar_t* kKey       = L"Software\\BassMax";
 static const wchar_t* kRunKey    = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t* kRunVal    = L"BassMaxTray";
@@ -58,7 +46,6 @@ static const wchar_t* kWndClass  = L"BassMaxTrayWnd";
 static NOTIFYICONDATAW g_nid     = {};
 static HICON            g_icoOn  = nullptr;
 static HICON            g_icoOff = nullptr;
-static HMENU            g_menu   = nullptr;
 static bool             g_on     = true;
 static UINT             g_taskbarCreated = 0;
 
@@ -102,7 +89,7 @@ static void RefreshIcon(bool repaint)
 {
     wchar_t* tip = nullptr;
     wchar_t  buf[128];
-    swprintf_s(buf, L"BassMax · %s\n左键/右键 开关　　双击/中键 菜单",
+    swprintf_s(buf, L"BassMax · %s\n左键 设置　　右键 开关",
                g_on ? L"已开启" : L"已关闭");
     tip = buf;
 
@@ -162,6 +149,12 @@ static bool FindAx(wchar_t* out, DWORD cch)
 
 static void OpenSettings()
 {
+    // 双击会被系统拆成两次 LBUTTONUP; 1 秒内只认第一次, 免得开两个设置窗口。
+    static ULONGLONG s_lastOpen = 0;
+    ULONGLONG now = GetTickCount64();
+    if (s_lastOpen && now - s_lastOpen < 1000)
+        return;
+
     wchar_t ax[MAX_PATH] = {};
     if (!FindAx(ax, MAX_PATH)) {
         MessageBoxW(nullptr,
@@ -174,6 +167,7 @@ static void OpenSettings()
     wchar_t args[MAX_PATH + 64];
     swprintf_s(args, L"\"%s\",BassMaxConfig", ax);
     ShellExecuteW(nullptr, L"open", L"rundll32.exe", args, nullptr, SW_SHOWNORMAL);
+    s_lastOpen = now;
 }
 
 // ---------------------------------------------------------------- 跟随播放器
@@ -240,34 +234,15 @@ static bool FollowTick()
     return now - g_absentSince <= 2500;      // 连续 2.5 s 没有播放器进程才退
 }
 
-// ---------------------------------------------------------------- 菜单 (中键)
-static void ShowMenu(HWND hwnd)
-{
-    if (!g_menu) {
-        g_menu = CreatePopupMenu();
-        AppendMenuW(g_menu, MF_STRING, IDM_SETTINGS, L"设置(&S)…");
-        AppendMenuW(g_menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(g_menu, MF_STRING, IDM_QUIT,     L"退出(&X)");
-    }
-
-    POINT pt;
-    GetCursorPos(&pt);
-    // 菜单要能被关掉: 先 SetForegroundWindow, 否则点空白处不消失
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(g_menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-}
-
 // ---------------------------------------------------------------- 窗口过程
 static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
 {
     switch (msg) {
     case WM_TRAY:
         switch (LOWORD(l)) {
-        case WM_LBUTTONUP:      Toggle();       return 0;   // 左键: 开关
-        case WM_RBUTTONUP:      Toggle();       return 0;   // 右键: 开关
-        case WM_LBUTTONDBLCLK:  ShowMenu(hwnd); return 0;   // 双击: 同中键, 弹菜单
-        case WM_MBUTTONUP:      ShowMenu(hwnd); return 0;   // 中键: 菜单
+        case WM_LBUTTONUP:  OpenSettings(); return 0;   // 左键: 设置
+        case WM_RBUTTONUP:  Toggle();       return 0;   // 右键: 开关
+        // 双击 / 中键 / 其他按键: 一律不响应, 没有菜单、没有退出项
         }
         return 0;
 
@@ -281,13 +256,6 @@ static LRESULT CALLBACK TrayProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
             }
             if (g_follow[0] && !FollowTick())
                 DestroyWindow(hwnd);         // 播放器没了: 自己收工
-        }
-        return 0;
-
-    case WM_COMMAND:
-        switch (LOWORD(w)) {
-        case IDM_SETTINGS: OpenSettings();               return 0;
-        case IDM_QUIT:     DestroyWindow(hwnd);          return 0;
         }
         return 0;
 
@@ -378,7 +346,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int)
         DispatchMessageW(&m);
     }
 
-    if (g_menu) DestroyMenu(g_menu);
     if (g_icoOn  && g_icoOn  != g_icoOff) DestroyIcon(g_icoOn);
     if (g_icoOff) DestroyIcon(g_icoOff);
     if (once) CloseHandle(once);

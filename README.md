@@ -1,6 +1,6 @@
 # BassMax — 64 位音频增强器 (Clean-room)
 
-**版本 1.0.4** · 2026-11 · MIT License
+**版本 1.0.8** · 2026-11 · MIT License
 
 一个从零重写的三段分频动态增强器。**一份 DSP 核心驱动三种形态**：
 
@@ -10,7 +10,7 @@
 | Chrome 扩展 | `bassmax_chrome_v1.0.0.zip` | 浏览器标签页实时处理 | 实时 |
 | 命令行转码器 | `bassmax_cli.exe` (283 KB) | 离线批量 / 管道 | 165–210× |
 | mpv 音频中继 | `bassmax_relay.exe` (300 KB) | mpv 实时播放 (经 VB-Cable) | 实时 |
-| 托盘开关 | `bassmax_tray.exe` (219 KB) | 右下角图标, 左右键单击切总开关 (随 mpv 起停) | — |
+| 托盘开关 | `bassmax_tray.exe` (219 KB) | 右下角图标, 左键设置 / 右键开关 (随 mpv 起停) | — |
 
 三者共用同一份 `bassmax_core.hpp`，DSP 一行没改。Chrome 版逐行移植到 AudioWorklet，与 C++ 参考实现做过逐样本比对（相对差 −97 ~ −101 dB）；CLI 版直接 `#include` 同一个头文件，与 DirectShow 版输出偏差 ≤1 LSB。
 
@@ -404,7 +404,7 @@ ffmpeg -i "输入" -f wav - | bassmax_cli - --drive 10 --bass 2 --treble 2 --pre
 | DirectShow `.ax` 构建 | ✅ x64，单管线（CTIP 一个滤镜 + 属性页），导出 5 个符号（4 个 COM 入口 + `BassMaxConfig`），加载/实例化/自注册/映射器枚举、5 轮真实推流回归全部通过 |
 | 吞吐（单核，立体声 float） | 44.1k 184×、96k 83.5×、352.8k 20.4×、705.6k 10.5×、1.4112M 5.3× |
 | 设置层回归 | `settings_test` 29/29（含 DWORD 写法、缺值不采纳、超范围钳位、旧配置不被改写、全新安装落默认值） |
-| 版本资源 | `FileVersion` / `ProductVersion` = 1.0.6.0 |
+| 版本资源 | 三件产物 `FileVersion` / `ProductVersion` 均为 1.0.8.0 |
 
 *备注：v1 曾把原插件的「安静段抬升」误判成「电平相关 auto-gain 噪声」，用恒定 makeup 把它抹掉了 —— 现在已按配对测量还原成向上压缩。*
 
@@ -446,11 +446,12 @@ MPC-BE graph: [Source] --(压缩)--> [BMD.In]   [BMD.Out] --(PCM)--> [Audio Swit
 
 **托盘开关（1.0.7 新增）**：新壳不做属性页，改为在播放器**进程内**挂托盘图标 —— 播放时出现、滤镜释放后自动消失，不需要额外开任何程序，也不存在"关掉设置窗口把播放器带走"。
 
-- **左键 / 右键单击都 = 开/关总开关**，与 `bassmax_dshow.ax` 的右键行为对齐。单击直接调本 DLL 的 `SetSettings()`，`s_gen` 立刻递增，音频线程下一拍 `Tick()` 重建系数；关闭是 Core 逐样本 bypass，不重建 graph、不切音轨。
+- **左键单击 = 打开设置窗口，右键单击 = 开/关总开关**，与 `bassmax_dshow.ax`、`bassmax_tray.exe` 完全一致。双击 / 中键不响应；没有右键菜单，也没有「退出」项（进程内托盘随滤镜/播放器消失）。右键直接调本 DLL 的 `SetSettings()`，`s_gen` 立刻递增，音频线程下一拍 `Tick()` 重建系数；关闭是 Core 逐样本 bypass，不重建 graph、不切音轨。
+- 左键走通用命令 `rundll32 "…\bassmax_dshow.ax",BassMaxConfig`，面板在 `bassmax_dshow.ax` 里，两边共用 `HKCU\Software\BassMax`；1 秒去重保证双击只起一个设置窗口。
 - 托盘只是 `Shell_NotifyIcon` + 隐藏窗口（`BassMaxDecoderTrayWnd`）+ 一个消息线程，**不注册任何 CLSID、不实现 `ISpecifyPropertyPages`**，与属性页 `CLSID_BassMaxPage` 的 `InprocServer32` 抢注冲突零交集。只认 `WM_*BUTTONUP`，不处理 `WM_CONTEXTMENU`，避免某些 Windows 版本右键发两条消息导致翻转两次。
 - 图标内嵌 `bassmax.ico`（开启，蓝色渐变柱）/ `bassmax_off.ico`（关闭，纯灰）的全部尺寸；`.ax` 同目录放同名 ico 可覆盖，换图标不用重编译。`HKCU\Software\BassMax\TrayIcon=0` 可关掉图标。
 - 线程每进程只开一个、活到进程结束；`DecoderTrayAddRef/Release` 只发异步消息，绝不在滤镜析构里等线程（那条路径常在播放器拆图线程上，阻塞就是画面卡顿）。400ms 轮询只用于同步外部改动。
-- 已知：**双击会翻转两次、回到原状**（单击切换的固有行为，旧 `.ax` 右键也一样）。两张 `.ax` 同时启用会出现两个托盘图标。
+- 已知：两张 `.ax` 同时启用会出现两个托盘图标。独立 `bassmax_tray.exe` 也常驻时同样会多一个图标。
 
 **回退机制（解码器壳第二版，修复"无法渲染文件"）**：
 
