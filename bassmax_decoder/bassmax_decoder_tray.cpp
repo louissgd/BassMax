@@ -20,18 +20,14 @@
 //     BmdFilter 析构可能跑在播放器拆图/切音轨线程上, 阻塞一毫秒都是画面卡顿
 //   * 引用归零只隐藏图标, 线程不退出; 下次播放直接复用
 //
-// 交互: 左键单击 / 右键单击 都 = 开启/关闭。
-//       与 bassmax_dshow.ax 的"右键切总开关"对齐, 同时保留新壳原有的左键开关,
-//       两个键结果一致, 不会出现"按了没反应"。
-//       中键 = 打开设置 (推荐), 双击 = 打开设置 (保留, 兼容旧习惯)。
+// 交互 (2026-11-28 起, 三个 BassMax 托盘完全一致, 刻意极简):
+//       左键单击 = 打开设置窗口, 右键单击 = 开/关总开关。
+//       双击 / 中键不响应。双击仍会被系统拆成两次左键, 靠 1 秒去重只开一个设置窗口。
 //       decoder 壳没有也没必要有自己的对话框资源 (当初为躲属性页 CLSID 冲突
 //       砍的): 设置面板在 bassmax_dshow.ax 里, 两边读写同一份
-//       HKCU\Software\BassMax。两个手势都调通用命令
-//       rundll32.exe "....\bassmax_dshow.ax",BassMaxConfig, 与独立托盘的
-//       「设置」菜单项走同一个入口, 不再重复集成界面。
-//       为什么主推中键: 双击的消息序列是 LBUTTONUP -> LBUTTONDBLCLK ->
-//       LBUTTONUP, 前后两个 UP 会各切一次开关, 净效果虽然不变, 但播放中能看到
-//       音效瞬间关-开、图标闪一下。中键是单条 WM_MBUTTONUP, 不碰开关, 只开设置。
+//       HKCU\Software\BassMax。左键直接调通用命令
+//       rundll32.exe "....\bassmax_dshow.ax",BassMaxConfig, 与独立托盘、dshow
+//       托盘走同一个入口, 不再重复集成界面。
 //       不做右键菜单/退出项 —— 进程内托盘生命周期跟滤镜走, 播放停止图标
 //       自然消失, 没有"退出"概念。
 //       注意: 只认 *BUTTONUP, 不额外处理 WM_CONTEXTMENU, 否则某些 Windows
@@ -151,10 +147,10 @@ HICON LoadIconSmart(int resId, const wchar_t* resName, const wchar_t* fileName) 
 
 void SetTip(bool on) {
     _snwprintf_s(s_nid.szTip, sizeof(s_nid.szTip) / sizeof(wchar_t), _TRUNCATE,
-                  L"BassMax · %s\n左/右键 开关　中键 设置", on ? L"已开启" : L"已关闭");
+                  L"BassMax · %s\n左键 设置　右键 开关", on ? L"已开启" : L"已关闭");
 }
 
-// ---- 双击打开设置: 找 dshow.ax -> 调它的 BassMaxConfig 导出 -----------------
+// ---- 打开设置: 找 dshow.ax -> 调它的 BassMaxConfig 导出 ---------------------
 // decoder 不集成对话框资源, 设置窗口全在 dshow.ax 里, 两边共用注册表。
 // 路径兜底与独立 bassmax_tray.exe 的 FindAx 一致: CLSID 注册 > 同目录 > AxPath。
 bool FindDshowAx(wchar_t* out, DWORD cch) {
@@ -194,7 +190,7 @@ bool FindDshowAx(wchar_t* out, DWORD cch) {
 }
 
 void OpenSettings() {
-    // 去重: 中键/双击连点会起两个 rundll32、两个设置窗口同时改注册表,
+    // 去重: 双击 = 两次左键, 连点会起两个 rundll32、两个设置窗口同时改注册表,
     // 1 秒内只认第一次。用 tick 而不是 WaitForSingleObject, 不阻塞托盘线程。
     static ULONGLONG s_lastOpen = 0;
     ULONGLONG now = GetTickCount64();
@@ -262,13 +258,13 @@ void UpdateVisibility() {
     }
 }
 
-// 单击 (左/右键都走这里): 直接翻转本 DLL 的设置。SetSettings 会写注册表并
-// 递增 s_gen, 音频线程下一拍 Tick() 就重建系数, 播放中立即生效。
-void Toggle(const wchar_t* button) {
+// 右键: 直接翻转本 DLL 的设置。SetSettings 会写注册表并递增 s_gen,
+// 音频线程下一拍 Tick() 就重建系数, 播放中立即生效。
+void Toggle() {
     bassmax::Settings s = bassmax::GetSettings();
     s.enabled = !s.enabled;
     s_lastGen = bassmax::SetSettings(s);
-    TLog("%ls CLICK -> enabled=%d gen=%ld", button, (int)s.enabled, (long)s_lastGen);
+    TLog("RIGHT CLICK -> enabled=%d gen=%ld", (int)s.enabled, (long)s_lastGen);
     SyncIcon(s.enabled, true);
 }
 
@@ -276,10 +272,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case kTrayMsg: {
         const WORD btn = LOWORD(l);
-        if (btn == WM_LBUTTONUP)          Toggle(L"LEFT");     // 新壳原有习惯
-        else if (btn == WM_RBUTTONUP)     Toggle(L"RIGHT");    // 对齐 bassmax_dshow.ax
-        else if (btn == WM_MBUTTONUP)     OpenSettings();      // 中键: 设置 (主推, 不动开关)
-        else if (btn == WM_LBUTTONDBLCLK) OpenSettings();      // 双击: 设置 (兼容保留)
+        if (btn == WM_LBUTTONUP)       OpenSettings();  // 左键: 设置
+        else if (btn == WM_RBUTTONUP)  Toggle();        // 右键: 开关
+        // 双击 / 中键 / 其他按键: 一律不响应, 没有菜单、没有退出项
         return 0;
     }
     case kWakeMsg:

@@ -20,7 +20,7 @@ SRCS="$SRCS bassmax_decoder.cpp bassmax_decoder_tray.cpp ../bassmax_dshow/bassma
 INC="-I$BASE -I../bassmax_dshow -I.."
 
 echo "==== RC (embed tray icons) ===="
-"$RC" /nologo /I. /I.. /fo"obj/bassmax_decoder.res" "bassmax_decoder.rc" 2>&1 | tee build_rc.log
+"$RC" /nologo /I. /I.. /I../bassmax_dshow /fo"obj/bassmax_decoder.res" "bassmax_decoder.rc" 2>&1 | tee build_rc.log
 echo "rc exit: ${PIPESTATUS[0]}"
 
 echo "==== COMPILE ===="
