@@ -2,7 +2,7 @@
 # build.sh — 编译离线工具 (render_wav / dump_gain)
 set -e
 export MSYS_NO_PATHCONV=1
-MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231"
+MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.52.37025"
 SDK="C:/Program Files (x86)/Windows Kits/10"; SDKV="10.0.26100.0"
 export INCLUDE="$MSVC/include;$SDK/Include/$SDKV/ucrt;$SDK/Include/$SDKV/shared;$SDK/Include/$SDKV/um;$SDK/Include/$SDKV/winrt"
 export LIB="$MSVC/lib/x64;$SDK/Lib/$SDKV/ucrt/x64;$SDK/Lib/$SDKV/um/x64"

@@ -6,10 +6,10 @@
 # 不导出符号, 与另一个 .ax 无 DLL 级冲突)。
 set +e
 export MSYS_NO_PATHCONV=1
-CL="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231/bin/Hostx64/x64/cl.exe"
+CL="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe"
 RC="C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/rc.exe"
 SDK="C:/Program Files (x86)/Windows Kits/10"
-MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231"
+MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.52.37025"
 export INCLUDE="$SDK/Include/10.0.26100.0/um;$SDK/Include/10.0.26100.0/shared;$SDK/Include/10.0.26100.0/ucrt;$MSVC/include"
 export LIB="$SDK/Lib/10.0.26100.0/um/x64;$SDK/Lib/10.0.26100.0/ucrt/x64;$MSVC/lib/x64"
 

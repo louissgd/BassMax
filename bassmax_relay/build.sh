@@ -3,7 +3,7 @@
 # 依赖: Visual Studio + Windows SDK; DSP 核心与参数存储来自 ../bassmax_dshow/
 set +e
 export MSYS_NO_PATHCONV=1
-MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.51.36231"
+MSVC="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.52.37025"
 SDK="C:/Program Files (x86)/Windows Kits/10"
 export INCLUDE="$SDK/Include/10.0.26100.0/um;$SDK/Include/10.0.26100.0/shared;$SDK/Include/10.0.26100.0/ucrt;$MSVC/include"
 export LIB="$SDK/Lib/10.0.26100.0/um/x64;$SDK/Lib/10.0.26100.0/ucrt/x64;$MSVC/lib/x64"
