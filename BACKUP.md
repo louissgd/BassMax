@@ -1222,3 +1222,46 @@ decoder 托盘窗口后直接投递回调消息——
 - **待补**：decoder / dshow 真播放器里各点一遍（本次只做了构建与独立托盘实测）。
   按仓库惯例，部署 `<安装根>\Codecs\` 与 `<项目根>\12.mpv\`
   之后再跑一遍手势探针。
+
+## 27. 修复托盘 FileDescription 乱码 + 版本 1.0.9 + 重装后首次全量编译（2026-12-22）
+
+### 起因
+Win11「设置 → 个性化 → 任务栏 → 其他系统托盘图标」里 BassMax 一行显示
+`BassMax 鎵樼洏鍥炬爣 (宸﹂敭璁剧疆 / 鍙抽敭寮€鍏?`。悬浮弹窗提示
+`BassMax · 已开启 / 左键 设置 右键 关闭` 正常，说明问题不在 C++ 的 `szTip`，
+而在 VERSIONINFO 的 `FileDescription`（任务栏设置读的就是它）。
+另要求验证 2026-12-21 重装 VS 后首次完整编译，版本统一升到 1.0.9。
+
+### 改动
+- `bassmax_tray/bassmax_tray.rc`：加 `#pragma code_page(65001)`。
+  该文件是 UTF-8 无 BOM，rc.exe 默认按 ANSI(CP936) 解析，把源码里的中文 UTF-8 字节
+  当 GBK 读进 Unicode 资源；`bassmax_dshow/bassmax.rc` 早有这条 pragma，所以只有托盘中招。
+  版本字段 1.0.8.0 → 1.0.9.0。
+- `bassmax_dshow/version.h`：`BASSMAX_VER_PATCH` 与四个版本宏 → 1.0.9 / 1.0.9.0。
+  `bassmax_decoder.rc` 与 `bassmax.rc` 都 include 它，自动跟升。
+- `bassmax_decoder/build.sh`、`bassmax_dshow/build.sh`：补 `cd "$(dirname "$0")"`。
+  两个脚本原本依赖调用者先进入子目录，从仓库根目录按 `更新计划总览.md` 的 SOP 执行
+  会找不到 `.rc` 和 `.cpp`；并在 link 阶段加非零退出，避免 `set +e` 下失败仍打印 `BUILD SCRIPT DONE`。
+- 文档同步：`README.md`、`更新计划总览.md`、`R:\KB\03-独家插件\01-三件总览.md`、`R:\KB\90-记忆\MEMORY.md`。
+- 旧产物备份：`D:\MyMPC_CG_x64\_bak_{tray,decoder,dshow}_108_20261222_222528\`、
+  部署件备份 `D:\MyMPC_CG_x64\_bak_deploy_108_20261222_222636\`。
+
+### 验证
+- 清掉三个 `obj/` 和旧产物，用 VS 2026 / MSVC 14.52.37025 + SDK 10.0.26100.0
+  从仓库根目录依次跑三个 `build.sh`，全部 0 错误（仅 4 条既有 LNK4104 warning）：
+  `bassmax_tray.exe` 218,624 B、`bassmax_decoder.ax` 185,344 B、`bassmax_dshow.ax` 192,512 B。
+- 三件 `FileVersion` / `ProductVersion` 均为 `1.0.9.0`；`bassmax_tray.exe` 的
+  `FileDescription` = `BassMax 托盘图标 (左键设置 / 右键开关)`，乱码串 0 命中。
+- 二进制 UTF-16LE 字符串：托盘 `左键 设置　　右键 开关` 命中，dshow `左键设置   右键关闭` 命中，
+  旧串「双击/中键 菜单」「中键 设置」0 命中。
+- 部署到 `C:\Users\Administrator\MyMPC\Codecs\`、`D:\MyMPC_CG_x64\12.mpv\`、
+  `_publish\`，三处 md5 一致；注册表 CLSID 指向的 dshow.ax 已是 1.0.9.0。
+- 独立托盘手势探针（投递 WM_TRAY=0x8001）：右键翻转并还原 `Enabled`、中键/双击不改开关也不开面板、
+  左键打开单个 `BassMax 音频增强` 窗口；测试后已关闭窗口、结束托盘并还原注册表。
+
+### 踩坑记录
+- **桌面托盘有两条独立的文案链路**：`szTip` 是 C++ `L"..."` 宽字符（弹窗提示，正常）；
+  任务栏设置页显示的是 EXE 的 `FileDescription` 版本资源（经 rc.exe 生成，乱码）。
+  只查 C++ 源码会误判成「弹窗没问题就没事」。
+- rc.exe 不吃 `/utf-8` 编译参数，`#pragma code_page(65001)` 或 UTF-8 BOM 二选一；
+  `cl.exe /utf-8` 只管 C++，不管 `.rc`。

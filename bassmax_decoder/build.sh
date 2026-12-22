@@ -6,6 +6,7 @@
 # 不导出符号, 与另一个 .ax 无 DLL 级冲突)。
 set +e
 export MSYS_NO_PATHCONV=1
+cd "$(dirname "$0")" || exit 1
 CL="D:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe"
 RC="C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/rc.exe"
 SDK="C:/Program Files (x86)/Windows Kits/10"
@@ -34,6 +35,8 @@ echo "==== LINK ===="
   /link "obj/bassmax_decoder.res" \
         /EXPORT:DllGetClassObject /EXPORT:DllCanUnloadNow \
         /EXPORT:DllRegisterServer /EXPORT:DllUnregisterServer 2>&1 | tee build_link.log
-echo "link exit: ${PIPESTATUS[0]}"
+link_rc=${PIPESTATUS[0]}
+echo "link exit: $link_rc"
 ls -l bassmax_decoder.ax 2>/dev/null
+[ $link_rc -ne 0 ] && exit 1
 echo "BUILD SCRIPT DONE"

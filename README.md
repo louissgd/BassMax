@@ -1,6 +1,6 @@
 # BassMax — 64 位音频增强器 (Clean-room)
 
-**版本 1.0.8** · 2026-11 · MIT License
+**版本 1.0.9** · 2026-12 · MIT License
 
 一个从零重写的三段分频动态增强器。**一份 DSP 核心驱动三种形态**：
 
@@ -404,7 +404,7 @@ ffmpeg -i "输入" -f wav - | bassmax_cli - --drive 10 --bass 2 --treble 2 --pre
 | DirectShow `.ax` 构建 | ✅ x64，单管线（CTIP 一个滤镜 + 属性页），导出 5 个符号（4 个 COM 入口 + `BassMaxConfig`），加载/实例化/自注册/映射器枚举、5 轮真实推流回归全部通过 |
 | 吞吐（单核，立体声 float） | 44.1k 184×、96k 83.5×、352.8k 20.4×、705.6k 10.5×、1.4112M 5.3× |
 | 设置层回归 | `settings_test` 29/29（含 DWORD 写法、缺值不采纳、超范围钳位、旧配置不被改写、全新安装落默认值） |
-| 版本资源 | 三件产物 `FileVersion` / `ProductVersion` 均为 1.0.8.0 |
+| 版本资源 | 三件产物 `FileVersion` / `ProductVersion` 均为 1.0.9.0 |
 
 *备注：v1 曾把原插件的「安静段抬升」误判成「电平相关 auto-gain 噪声」，用恒定 makeup 把它抹掉了 —— 现在已按配对测量还原成向上压缩。*
 

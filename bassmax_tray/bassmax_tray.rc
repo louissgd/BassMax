@@ -1,4 +1,7 @@
 // bassmax_tray.rc — 图标资源
+// rc.exe 默认按 ANSI(CP936) 解析无 BOM 的 UTF-8, 会把 FileDescription 的中文读成乱码
+// (Win11 设置→任务栏→其他系统托盘图标 显示的就是这个字段); 必须显式声明 65001。
+#pragma code_page(65001)
 #include <winver.h>     // VOS_* / VFT_* 常量, 不 include 会报 RC2104
 // 两个 ico 与 DShow 滤镜 / 中继共用同一份 (放在上一级目录)
 //   101 = 开启 (彩色)
@@ -8,8 +11,8 @@
 102 ICON "../bassmax_off.ico"
 
 1 VERSIONINFO
-FILEVERSION     1,0,8,0
-PRODUCTVERSION  1,0,8,0
+FILEVERSION     1,0,9,0
+PRODUCTVERSION  1,0,9,0
 FILEOS          VOS_NT_WINDOWS32
 FILETYPE        VFT_APP
 BEGIN
@@ -19,11 +22,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "BassMax"
             VALUE "FileDescription",  "BassMax 托盘图标 (左键设置 / 右键开关)"
-            VALUE "FileVersion",      "1.0.8.0"
+            VALUE "FileVersion",      "1.0.9.0"
             VALUE "InternalName",     "bassmax_tray"
             VALUE "OriginalFilename", "bassmax_tray.exe"
             VALUE "ProductName",      "BassMax"
-            VALUE "ProductVersion",   "1.0.8.0"
+            VALUE "ProductVersion",   "1.0.9.0"
         END
     END
     BLOCK "VarFileInfo"
